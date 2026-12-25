@@ -298,7 +298,9 @@ func applyTheme(shape *d2target.Shape, obj *d2graph.Object, theme *d2themes.Them
 		if theme.SpecialRules.Mono {
 			shape.FontFamily = "mono"
 		}
-		if theme.SpecialRules.C4 && obj.IsContainer() {
+		// A sequence frame encloses its messages even when it holds no shapes.
+		container := obj.IsContainer() || obj.Shape.Value == d2target.ShapeSequenceDiagramEdgeGroup
+		if theme.SpecialRules.C4 && container {
 			if obj.Style.Fill == nil {
 				shape.Fill = "transparent"
 			}
@@ -312,7 +314,7 @@ func applyTheme(shape *d2target.Shape, obj *d2graph.Object, theme *d2themes.Them
 				shape.Color = color.N1
 			}
 		}
-		if theme.SpecialRules.C4 && obj.Level() == 1 && !obj.IsContainer() &&
+		if theme.SpecialRules.C4 && obj.Level() == 1 && !container &&
 			obj.Shape.Value != d2target.ShapePerson && obj.Shape.Value != d2target.ShapeC4Person {
 			if obj.Style.Fill == nil {
 				shape.Fill = color.B6
@@ -329,7 +331,7 @@ func applyTheme(shape *d2target.Shape, obj *d2graph.Object, theme *d2themes.Them
 				shape.Stroke = color.B1
 			}
 		}
-		if theme.SpecialRules.C4 && obj.Level() > 1 && !obj.IsContainer() &&
+		if theme.SpecialRules.C4 && obj.Level() > 1 && !container &&
 			obj.Shape.Value != d2target.ShapePerson && obj.Shape.Value != d2target.ShapeC4Person {
 			if obj.Style.Fill == nil {
 				shape.Fill = color.B4
@@ -564,7 +566,17 @@ func toShape(obj *d2graph.Object, g *d2graph.Graph) d2target.Shape {
 	shape.Color = text.GetColor(shape.Italic)
 	if g.Theme != nil && g.Theme.SpecialRules.C4 {
 		if obj.Style.FontColor == nil {
-			if obj.IsContainer() {
+			// Plain text, a name beside its shape and any text of a transparent
+			// shape sit on the page or on a container, not on a box. Markdown
+			// beside a shape brings the fill along, as does the title of a
+			// frame, and a port's caption sits on its owner.
+			fill := obj.Style.Fill
+			onPage := obj.Shape.Value != d2target.ShapePort && obj.LabelFill == nil &&
+				(fill == nil && obj.Shape.Value == d2target.ShapeText ||
+					fill != nil && isTransparentPaint(fill.Value) ||
+					obj.LabelPosition != nil && label.FromString(*obj.LabelPosition).IsOutside() &&
+						!obj.IsSequenceDiagramGroup() && (obj.Language == "" || obj.Language == "latex"))
+			if obj.IsContainer() || onPage && !onDarkFill(obj) {
 				shape.Color = color.N1
 			} else {
 				shape.Color = color.N7
@@ -603,6 +615,9 @@ func toShape(obj *d2graph.Object, g *d2graph.Graph) d2target.Shape {
 			shape.ContentAspectRatio = go2.Pointer(*obj.ContentAspectRatio)
 		}
 	}
+	// The usual backdrops of frame titles and branch captions are box fills in
+	// C4, too dark for its container text. A light one suits dark themes too.
+	c4Caption := g.Theme != nil && g.Theme.SpecialRules.C4 && obj.Style.FontColor == nil
 	if obj.IsSequenceDiagramBranch() {
 		shape.StrokeWidth = 0
 		// The caption paints above activations. Keep its small backdrop on
@@ -612,6 +627,8 @@ func toShape(obj *d2graph.Object, g *d2graph.Graph) d2target.Shape {
 			shape.LabelFill = obj.Parent.GetFill()
 			if obj.Parent.Style.Fill != nil {
 				shape.LabelFill = obj.Parent.Style.Fill.Value
+			} else if c4Caption {
+				shape.LabelFill, shape.Color = color.AA5, color.N1
 			}
 		} else {
 			shape.LabelFill = shape.Fill
@@ -619,6 +636,7 @@ func toShape(obj *d2graph.Object, g *d2graph.Graph) d2target.Shape {
 	}
 	shape.Label = text.Text
 	shape.LabelWidth = text.Dimensions.Width
+	shape.MarkdownWrapped = obj.MarkdownWrapped
 
 	shape.LabelHeight = text.Dimensions.Height
 	if obj.LabelPosition != nil {
@@ -631,11 +649,13 @@ func toShape(obj *d2graph.Object, g *d2graph.Graph) d2target.Shape {
 			}
 		} else if obj.IsSequenceDiagramGroup() {
 			shape.LabelFill = shape.Fill
-			if obj.Shape.Value == d2target.ShapeSequenceDiagramEdgeGroup && obj.Style.Fill == nil {
-				shape.LabelFill = color.B4
-			}
 			if obj.LabelFill != nil {
 				shape.LabelFill = obj.LabelFill.Value
+			} else if obj.Shape.Value == d2target.ShapeSequenceDiagramEdgeGroup && obj.Style.Fill == nil {
+				shape.LabelFill = color.B4
+				if c4Caption {
+					shape.LabelFill, shape.Color = color.AA5, color.N1
+				}
 			}
 		}
 	}
@@ -1077,6 +1097,43 @@ func exportArrowheadLabel(edge *d2graph.Edge, attrs *d2graph.Attributes, theme *
 
 func isTransparentPaint(paint string) bool {
 	return paint == "" || strings.EqualFold(paint, color.None) || strings.EqualFold(paint, "transparent")
+}
+
+// onDarkFill reports whether the author painted what is behind a shape too dark
+// for the blue text of C4.
+func onDarkFill(obj *d2graph.Object) bool {
+	// The frame around a sequence event is not a parent of the event.
+	return darkSurface(obj.Parent) || obj.OuterSequenceDiagram() != nil &&
+		len(obj.References) > 0 && darkSurface(obj.References[0].ScopeObj)
+}
+
+func darkSurface(obj *d2graph.Object) bool {
+	for ; obj != nil; obj = obj.Parent {
+		fill := obj.Style.Fill
+		if fill == nil || isTransparentPaint(fill.Value) {
+			continue
+		}
+		luminance, err := color.Luminance(fill.Value)
+		if gradient, gradientErr := color.ParseGradient(fill.Value); gradientErr == nil {
+			luminance, err = 0, nil
+			for _, stop := range gradient.ColorStops {
+				l, _ := color.Luminance(stop.Color)
+				luminance += l / float64(len(gradient.ColorStops))
+			}
+		}
+		if obj.IsSequenceDiagramGroup() {
+			// Frames are painted at half strength over what is behind them.
+			if err == nil && (1+luminance)/2 < .55 {
+				return true
+			}
+			continue
+		} else if obj.SequenceTimelineOwner() != nil && !obj.IsSequenceDiagramActorGroup() {
+			// The items on a lifeline are not drawn on its participant.
+			continue
+		}
+		return err == nil && luminance < .55
+	}
+	return false
 }
 
 func isRootFillTransparent(edge *d2graph.Edge) bool {
