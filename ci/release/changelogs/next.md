@@ -7,6 +7,7 @@ Try D2 in your browser with a [release flowchart](https://d2lang.com/examples/re
 #### Features 🚀
 
 - **Array connections.** Write `Fruit -> [Apple; Pear]` to connect Fruit to both shapes. Arrays work on either side and in chains. `[A; B] -> [X; Y]` creates four connections. [#742](https://github.com/d2lang/d2/issues/742)
+- **Shape arrays.** Write `[Apple; Pear]: {style.fill: red}` to declare several shapes at once. Each shape gets its own copy of the label, style and contents. `[Apple; Pear].style.fill: red` sets one property and `[Apple; Pear]: null` removes both shapes. [#3533](https://github.com/d2lang/d2/issues/3533)
 - Export animations as APNG with `d2 input.d2 out.apng` or `--stdout-format=apng`. APNG plays 60fps motion with lossless full-color frames and loops like a GIF. It needs no FFmpeg and accepts `--video-duration` and `--video-size`. `d2 serve` also renders it at `/render/apng`. Each frame stores only the pixels that changed, so APNGs are often smaller than the equivalent GIF. [#3286](https://github.com/d2lang/d2/issues/3286)
 
 #### Improvements 🧹
@@ -18,9 +19,13 @@ Try D2 in your browser with a [release flowchart](https://d2lang.com/examples/re
 - **Tooltips on touch screens and keyboards.** A shape's tooltip icon can now be tapped or reached with Tab to show the tooltip, and it closes when you tap elsewhere or move focus away. Hovering still shows it as before. The box stays inside the diagram, and long lines wrap to fit. [#897](https://github.com/d2lang/d2/issues/897)
 - **Hollow arrowheads.** `circle`, `diamond`, `box`, unfilled `triangle`, `cf-one` and `cf-many` arrowheads are now see-through instead of painted with the diagram background, so they no longer leave a patch on a filled container or shape. [#635](https://github.com/d2lang/d2/issues/635)
 
+- **TALA branches.** Arrows that leave a shape together can now split without pushing a group of nodes out of place. Queues and other curved shapes can also connect directly to the near sides of sibling nodes.
+
 - TALA uses less memory to route dense diagrams. It skips distant shapes when testing routes and reuses crossing counts when a group moves together. [#3309](https://github.com/d2lang/d2/issues/3309)
 
 #### Bugfixes ⛑️
+
+- **TALA container titles.** When a straight arrow would run through a container title, TALA looks for a clear path on either side. It can leave the side of a shape to avoid an extra bend.
 
 - **TALA flowcharts.** TALA no longer groups the outcomes of a decision on one side of a diamond when each connection can use its own corner. This avoids unnecessary bends at forks and joins.
 

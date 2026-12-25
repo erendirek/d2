@@ -1145,6 +1145,8 @@ func (c *compiler) compileField(obj *d2graph.Object, f *d2ir.Field, imageIconSty
 			Key:          fr.KeyPath,
 			KeyPathIndex: fr.KeyPathIndex(),
 
+			ArrayKey:        fr.Context().ArrayKey,
+			ArrayItem:       fr.Context().ArrayItem,
 			MapKey:          fr.Context().Key,
 			MapKeyEdgeIndex: fr.Context().EdgeIndex(),
 			Scope:           fr.Context().Scope,
@@ -1853,6 +1855,7 @@ func (c *compiler) compileEdge(obj *d2graph.Object, e *d2ir.Edge) {
 		}
 		r := d2graph.EdgeReference{
 			ArrayKey:        er.Context().ArrayKey,
+			ArrayItem:       er.Context().ArrayItem,
 			IsVar:           er.Context().ScopeMap != nil && d2ir.IsVar(er.Context().ScopeMap),
 			Edge:            er.Context().Edge,
 			MapKey:          er.Context().Key,
