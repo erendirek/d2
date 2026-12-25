@@ -27,12 +27,12 @@ func Check(name string, g *d2graph.Graph) error {
 
 	for _, obj := range g.Objects {
 		if obj.Top != nil || obj.Left != nil {
-			return fmt.Errorf(`Object "%s" has attribute "top" and/or "left" set, but layout engine "%s" does not support locked positions. See https://d2lang.com/tour/layouts/#layout-specific-functionality for more.`, obj.AbsID(), name)
+			return fmt.Errorf(`Object "%s" has attribute "top" and/or "left" set, but layout engine "%s" does not support locked positions. Use TALA instead (--layout=tala).`, obj.AbsID(), name)
 		}
 		if obj.NearKey != nil {
 			_, isKey := obj.NearTarget()
 			if isKey {
-				return fmt.Errorf(`Object "%s" has "near" set to another object, but layout engine "%s" only supports constant values for "near". See https://d2lang.com/tour/layouts/#layout-specific-functionality for more.`, obj.AbsID(), name)
+				return fmt.Errorf(`Object "%s" has "near" set to another object, but layout engine "%s" only supports constant values for "near". Use TALA instead (--layout=tala).`, obj.AbsID(), name)
 			}
 		}
 	}
