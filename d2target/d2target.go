@@ -1044,6 +1044,7 @@ type Shape struct {
 	// SequenceRepeatOf identifies the participant whose footnotes a repeated header shares.
 	SequenceRepeatOf     string   `json:"sequenceRepeatOf,omitempty"`
 	SequenceAppendixLeft bool     `json:"sequenceAppendixLeft,omitempty"`
+	MarkdownWrapped      bool     `json:"markdownWrapped,omitempty"`
 	WrappedLabel         string   `json:"wrappedLabel,omitempty"`
 	Classes              []string `json:"classes,omitempty"`
 

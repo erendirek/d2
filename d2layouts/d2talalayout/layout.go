@@ -331,6 +331,7 @@ func Layout(ctx context.Context, graph *d2graph.Graph, opts *Options) (err error
 				return err
 			}
 		}
+		makeWayForCurves(denseResult.graph)
 		return applySeedResult(workCtx, graph, denseResult)
 	}
 	var twoWayFlows atomic.Bool
@@ -339,6 +340,7 @@ func Layout(ctx context.Context, graph *d2graph.Graph, opts *Options) (err error
 	if err != nil {
 		if workCtx.Err() == nil && isOVGOrRouteLimitError(err) {
 			if fallback, ok, fbErr := tryDenseDirectedLayout(workCtx, graph, input, true); fbErr == nil && ok {
+				makeWayForCurves(fallback.graph)
 				return applySeedResult(workCtx, graph, fallback)
 			}
 		}
@@ -376,6 +378,9 @@ func Layout(ctx context.Context, graph *d2graph.Graph, opts *Options) (err error
 			return err
 		}
 	}
+	if err := placeNamesAgain(workCtx, input.graph, best.graph); err != nil {
+		return err
+	}
 	// Only the final placement knows which titles still block a connection.
 	if routing.HasBlockedTitle(best.graph) && supportsStyles(graph, false, layoutgraph.FanCornerInset) {
 		if err := routing.ClearBlockedTitles(workCtx, best.graph); err != nil {
@@ -383,6 +388,7 @@ func Layout(ctx context.Context, graph *d2graph.Graph, opts *Options) (err error
 		}
 	}
 	applyNonOrthogonalHierarchyContainers(graph, input, best.graph)
+	makeWayForCurves(best.graph)
 	return applySeedResult(workCtx, graph, best)
 }
 

@@ -706,6 +706,9 @@ func _set(g *d2graph.Graph, boardPath []string, baseAST *d2ast.Map, key string, 
 				}
 			}
 			if objK == nil {
+				if found && !reserved && len(mk.Edges) == 0 && value != nil && setByLabelKey(obj.Label.MapKey) {
+					mk.Key.Path = append(mk.Key.Path, d2ast.MakeKeyPath([]string{"label"}).Path...)
+				}
 				appendMapKey(scope, mk)
 				return nil
 			}
@@ -1195,8 +1198,30 @@ func _set(g *d2graph.Graph, boardPath []string, baseAST *d2ast.Map, key string, 
 	if fallbackMK != nil {
 		mk = fallbackMK
 	}
+	if !reserved && len(mk.Edges) == 0 {
+		// The label comes from a class, variable, glob or another file.
+		from := attrs.Label.MapKey
+		if mk.Key == nil {
+			// The scope is the shape's own map.
+			if value == nil {
+				return nil
+			}
+			mk.Key = d2ast.MakeKeyPath([]string{"label"})
+		} else if value != nil && setByLabelKey(from) && !ir.InClass(from) {
+			// A later primary value loses to an imported label, and replaces
+			// a whole variable with its other properties.
+			mk.Key.Path = append(mk.Key.Path, d2ast.MakeKeyPath([]string{"label"}).Path...)
+		}
+	}
 	appendMapKey(scope, mk)
 	return nil
+}
+
+// setByLabelKey reports whether from sets a label as `x.label: a` does, which
+// wins over a later `x: b`.
+func setByLabelKey(from *d2ast.Key) bool {
+	return from != nil && from.Key != nil && len(from.Key.Path) > 0 && !from.HasGlob() &&
+		d2ast.Keyword(from.Key.Path[len(from.Key.Path)-1].Unbox()) == "label"
 }
 
 // editShapeProperty uses the full IR path to edit shape and layout options
@@ -1955,7 +1980,7 @@ func renameConflictsToParent(g *d2graph.Graph, boardPath []string, key *d2ast.Ke
 		for _, absKey := range absKeys {
 			ida := d2graph.Key(absKey)
 			absKeyStr := strings.Join(ida, ".")
-			if _, ok := dedupedRenames[absKeyStr]; ok {
+			if _, ok := dedupedRenames[strings.ToLower(absKeyStr)]; ok {
 				continue
 			}
 			// Frame-local participant declarations and message endpoints already
@@ -1966,7 +1991,7 @@ func renameConflictsToParent(g *d2graph.Graph, boardPath []string, key *d2ast.Ke
 				}
 			}
 			// Stale reference
-			dedupedRenames[absKeyStr] = struct{}{}
+			dedupedRenames[strings.ToLower(absKeyStr)] = struct{}{}
 			// Do not consider the parent for conflicts, assume the parent will be deleted
 			if strings.EqualFold(ida[len(ida)-1], ida[len(ida)-2]) {
 				continue
@@ -1975,20 +2000,12 @@ func renameConflictsToParent(g *d2graph.Graph, boardPath []string, key *d2ast.Ke
 			hoistedAbsKey := cloneKey(parentKey)
 			hoistedAbsKey.Path = append(hoistedAbsKey.Path, absKey.Path[len(absKey.Path)-1])
 
-			// Can't generate a key that'd conflict with sibling
+			// Can't generate a key that'd conflict with a sibling, whichever reference names it
 			var siblingHoistedIDs []string
-			for _, otherAbsKey := range absKeys {
-				if absKey == otherAbsKey {
-					continue
+			for _, ch := range obj.ChildrenArray {
+				if _, ok := dedupedRenames[strings.ToLower(ch.AbsID())]; !ok {
+					siblingHoistedIDs = append(siblingHoistedIDs, strings.Join(append(d2graph.Key(parentKey), ch.ID), "."))
 				}
-				ida := d2graph.Key(otherAbsKey)
-				absKeyStr := strings.Join(ida, ".")
-				if _, ok := dedupedRenames[absKeyStr]; ok {
-					continue
-				}
-				hoistedAbsKey := cloneKey(parentKey)
-				hoistedAbsKey.Path = append(hoistedAbsKey.Path, otherAbsKey.Path[len(otherAbsKey.Path)-1])
-				siblingHoistedIDs = append(siblingHoistedIDs, strings.Join(d2graph.Key(hoistedAbsKey), "."))
 			}
 
 			uniqueKeyStr, _, err := generateUniqueKey(boardG, strings.Join(d2graph.Key(hoistedAbsKey), "."), ignored, append(newIDs, siblingHoistedIDs...))
@@ -2008,7 +2025,7 @@ func renameConflictsToParent(g *d2graph.Graph, boardPath []string, key *d2ast.Ke
 			if absKeyStr != renamedKeyStr {
 				renames[absKeyStr] = renamedKeyStr
 			}
-			dedupedRenames[renamedKeyStr] = struct{}{}
+			dedupedRenames[strings.ToLower(renamedKeyStr)] = struct{}{}
 		}
 		// We need to rename in a conflict-free order
 		// E.g. imagine you have children `Text 4` and `Text`.
@@ -4127,7 +4144,7 @@ func generateUniqueKey(g *d2graph.Graph, prefix string, ignored *d2graph.Object,
 	i := 0
 	for {
 		formatted := d2format.Format(&d2ast.Key{Key: k2})
-		conflictsWithIncluded := slices.Contains(included, formatted)
+		conflictsWithIncluded := slices.ContainsFunc(included, func(id string) bool { return strings.EqualFold(id, formatted) })
 		if !conflictsWithIncluded {
 			obj, ok := g.Root.HasChild(d2graph.Key(k2))
 			if !ok && (ignored == nil || ignored.Shape.Value != d2target.ShapeSequenceDiagramEdgeGroup) {
@@ -4470,6 +4487,10 @@ func DeleteIDDeltas(g *d2graph.Graph, boardPath []string, key string) (deltas ma
 				return cascadeSequenceDeltas(boardG, obj), nil
 			}
 			if ownsOnlyPorts(obj) || mappedGridCell(obj) {
+				return deltas, nil
+			}
+			if IsImportedObj(boardG.BaseAST, obj) || len(boardPath) > 0 && !canEditReferences(obj, boardG.BaseAST) {
+				// Delete writes a null, which removes the children too.
 				return deltas, nil
 			}
 			if stripped, err := withoutAttachedPorts(g, boardPath, obj); err != nil {
