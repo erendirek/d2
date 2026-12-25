@@ -59,7 +59,8 @@ const (
 	standalone tokenPosition = iota
 	arrayItem
 	beforeMap
-	linkValue tokenPosition = 4 // can combine with beforeMap
+	linkValue  tokenPosition = 4 // can combine with beforeMap
+	importPath tokenPosition = 8 // can combine with arrayItem and beforeMap
 )
 
 func (p *printer) nodeAt(n d2ast.Node, pos tokenPosition) {
@@ -279,7 +280,7 @@ func (p *printer) _import(i *d2ast.Import, pos tokenPosition) {
 	}
 	if len(i.Path) > 1 {
 		p.sb.WriteByte('.')
-		p.path(i.Path[1:], pos)
+		p.path(i.Path[1:], pos|importPath)
 	}
 }
 
