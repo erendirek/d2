@@ -198,7 +198,10 @@ func newCompiler(ctx context.Context) *compiler {
 		ctx = context.Background()
 	}
 	warn, _ := ctx.Value(warningHandlerKey{}).(func(d2ast.Error))
-	return &compiler{err: &d2parser.ParseError{}, ctx: ctx, warn: warn}
+	return &compiler{
+		err: &d2parser.ParseError{}, ctx: ctx, warn: warn,
+		gridDefaults: make(map[*d2graph.Scalar]gridPriority),
+	}
 }
 
 func (c *compiler) compileIR(ast *d2ast.Map, m *d2ir.Map) (*d2graph.Graph, error) {
@@ -300,6 +303,7 @@ func (c *compiler) compileBoard(g *d2graph.Graph, ir *d2ir.Map, base *d2graph.Gr
 			c.warnConnectionAttributes(edge)
 		}
 	}
+	c.dropImplicitNestedNears(g)
 	c.validateGridDimensions(g)
 	if c.stopped() {
 		return g
@@ -761,8 +765,17 @@ func (c *compiler) compileMap(obj *d2graph.Object, m *d2ir.Map) {
 		if obj.Cycle != nil {
 			c.resolveCycle(obj, m, layoutOptions)
 		}
+	} else if len(layoutOptions) != 0 {
+		c.checkLayoutOptions(obj, layoutOptions)
 	}
 	if c.stopped() {
+		return
+	}
+
+	if p := obj.Parent; p != nil && (p.Shape.Value == d2target.ShapeClass || p.Shape.Value == d2target.ShapeSQLTable) &&
+		!sequenceStructuredTimelineItem(p, obj) {
+		// Members have no children. An authored child is an error by now, and
+		// an inherited one was left out, so its connections go with it.
 		return
 	}
 
@@ -2328,9 +2341,9 @@ func (c *compiler) validateLabels(g *d2graph.Graph) {
 	}
 }
 
-func (c *compiler) validateNear(g *d2graph.Graph) {
-	// Drop invalid implicit constant nears on nested shapes first so sibling
-	// near checks do not observe a stale constant near on their target.
+// Drop invalid implicit constant nears on nested shapes first so checks on
+// their grids and sibling nears do not observe a stale constant near.
+func (c *compiler) dropImplicitNestedNears(g *d2graph.Graph) {
 	for _, obj := range g.Objects {
 		if obj.NearKey == nil || obj.Parent == g.Root || !c.isImplicitNear(&obj.Attributes) {
 			continue
@@ -2341,6 +2354,9 @@ func (c *compiler) validateNear(g *d2graph.Graph) {
 			}
 		}
 	}
+}
+
+func (c *compiler) validateNear(g *d2graph.Graph) {
 	for _, obj := range g.Objects {
 		if c.stopped() {
 			return
