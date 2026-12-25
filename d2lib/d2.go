@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/d2lang/d2/d2ast"
 	"github.com/d2lang/d2/d2compiler"
@@ -142,7 +143,16 @@ type CompileOptions struct {
 	MonoFontFamily *d2fonts.FontFamily
 
 	InputPath string
+
+	// The engine Compile itself stored in Layout. It is not the caller's choice
+	// when the options are used again.
+	inferredLayout *string
+	inferredEngine string
 }
+
+// inferredLayoutMu guards the engine that Compile stores in its caller's options,
+// so that several calls can share them.
+var inferredLayoutMu sync.Mutex
 
 func Parse(ctx context.Context, input string, compileOpts *CompileOptions) (*d2ast.Map, error) {
 	if compileOpts == nil {
@@ -166,10 +176,17 @@ func compileInput(ctx context.Context, input string, compileOpts *CompileOptions
 	if compileOpts == nil {
 		compileOpts = &CompileOptions{}
 	}
-	// Resolving the layout or ruler for this diagram must not change defaults
-	// for the next diagram compiled with the same options.
-	local := *compileOpts
+	// Defaults such as the ruler belong to this call. Only the engine is
+	// reported back to the caller.
+	caller := compileOpts
+	inferredLayoutMu.Lock()
+	local := *caller
+	inferredLayoutMu.Unlock()
 	compileOpts = &local
+	if l := local.Layout; l != nil && l == local.inferredLayout && *l == local.inferredEngine {
+		local.Layout = nil
+	}
+	inferred := local.Layout == nil
 	if compileOpts.SequenceWidth != nil && *compileOpts.SequenceWidth <= 0 {
 		return nil, nil, errors.New("sequenceWidth must be positive")
 	}
@@ -219,6 +236,11 @@ func compileInput(ctx context.Context, input string, compileOpts *CompileOptions
 		}
 	}
 	applyCompileConfig(config, compileOpts)
+	if inferred {
+		inferredLayoutMu.Lock()
+		caller.Layout, caller.inferredLayout, caller.inferredEngine = local.Layout, local.Layout, *local.Layout
+		inferredLayoutMu.Unlock()
+	}
 	if compileOpts.LayoutFunc == nil && compileOpts.LayoutResolver == nil {
 		// Resolve once, including for empty diagrams which never call a layout.
 		layout, err := builtinLayout(*compileOpts.Layout)
@@ -408,6 +430,7 @@ type boardCompiler struct {
 	renderedSequence *d2target.Diagram
 	tweenPlanned     map[*d2target.Diagram]bool
 	prepared         map[*d2graph.Graph]bool
+	layouts          LayoutCache // Core layouts of related boards that cannot replay as a whole.
 }
 
 // Scenarios keep their parent's coordinate frame even as their paint moves
@@ -608,13 +631,19 @@ func (boards *boardCompiler) compileBoard(ctx context.Context, g *d2graph.Graph,
 			layout := func(ctx context.Context, board *d2graph.Graph) error {
 				return d2layouts.LayoutNested(ctx, board, graphInfo, coreLayout, edgeRouter)
 			}
-			if base.cache != nil {
+			cache := base.cache
+			if cache == nil && !reusable && compileOpts.LayoutReuse && strings.EqualFold(engine, "tala") && (needsGeometry || base.graph != nil) {
+				// A detached title is placed again on every board. The layout
+				// under it need not be.
+				cache = &boards.layouts
+			}
+			if cache != nil {
 				if d2ports.NeedsProjection(g) {
 					// Each projected scope is a different graph. Replay the
 					// original board with its placed ports and routed wires.
-					layout = base.cache.wrap(g, layout)
+					layout = cache.wrap(g, layout)
 				} else {
-					coreLayout = base.cache.wrap(g, coreLayout)
+					coreLayout = cache.wrap(g, coreLayout)
 				}
 			}
 			err = layout(ctx, g)
