@@ -299,7 +299,8 @@ func TestGridMotionBranches(t *testing.T) {
 			}
 			for _, e := range prev.Connections {
 				if !slices.ContainsFunc(next.TweenFrames[0].Connections, func(c d2target.Connection) bool {
-					return slices.EqualFunc(c.Route, e.Route, (*geo.Point).Equals)
+					// TALA can place the same wire half a pixel apart on two boards.
+					return slices.EqualFunc(c.Route, e.Route, func(a, b *geo.Point) bool { return math.Hypot(a.X-b.X, a.Y-b.Y) <= 1 })
 				}) {
 					t.Errorf("%s does not start where it was", e.ID)
 				}
@@ -328,7 +329,8 @@ func TestGridMotionBranches(t *testing.T) {
 							t.Errorf("sample %d: %s leaves the viewport of its wire", i, e.ID)
 						}
 						if tc.still && !slices.ContainsFunc(append(prev.Connections, next.Connections...), func(c d2target.Connection) bool {
-							return c.ID == e.ID && c.Route[end*(len(c.Route)-1)].Equals(p)
+							q := c.Route[end*(len(c.Route)-1)]
+							return c.ID == e.ID && math.Hypot(q.X-p.X, q.Y-p.Y) <= 1
 						}) {
 							t.Errorf("sample %d: %s slides along its wire", i, e.ID)
 						}
